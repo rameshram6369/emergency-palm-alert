@@ -1,0 +1,16 @@
+Narration script for demo.mp4 (42 seconds). Times match the video scenes.
+
+[0:00-0:06] Scene 1, title
+This is Emergency Palm Alert. Hold an open palm to the camera, and an alert email goes out. It is a learning project that runs in the browser.
+
+[0:06-0:14] Scene 2, standby page
+This is the page. The camera feed sits here, and the emergency panel is on the right. It is armed and on standby.
+
+[0:14-0:24] Scene 3, alert fired
+When an open palm is held for two seconds, the emergency fires. The log shows a simulated call and a simulated SMS, which only appear on screen. The real part is the email, and the log confirms it was sent.
+
+[0:24-0:32] Scene 4, email in inbox
+And here is that real email in the inbox. Subject: emergency alert, open palm detected. This one came from the live page.
+
+[0:32-0:42] Scene 5, summary
+To be clear: the email is real and goes to one address only. The call and SMS are simulated. It needs an open palm held for two seconds, and sends at most one alert per minute. The code is on GitHub.
