@@ -10,7 +10,7 @@ Hold an **open palm** to your webcam for 2 seconds and the page sends an **alert
 
 <video src="https://github.com/rameshram6369/emergency-palm-alert/raw/main/demo.mp4" controls width="720"></video>
 
-Direct link: https://github.com/rameshram6369/emergency-palm-alert/blob/main/demo.mp4
+Demo video, 53 seconds, with voiceover. Direct link: https://github.com/rameshram6369/emergency-palm-alert/blob/main/demo.mp4
 
 ## What is real and what is simulated
 
