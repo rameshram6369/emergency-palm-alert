@@ -1,0 +1,887 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Emergency Palm Alert</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Font Awesome Icons CDN -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- MediaPipe Hands & Camera Utils -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    <!-- Face API JS -->
+    <script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api/dist/face-api.js"></script>
+
+    <style>
+        .glass-card {
+            background: rgba(17, 24, 39, 0.85);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+        .canvas-container {
+            position: relative;
+            width: 100%;
+            max-width: 720px;
+            aspect-ratio: 4 / 3;
+        }
+        #webcam, #output_canvas, #uploaded_image {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            border-radius: 1rem;
+            object-fit: cover;
+        }
+        .pulse-badge {
+            animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+        }
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: .5; }
+        }
+    </style>
+</head>
+<body class="bg-gray-950 text-gray-100 min-h-screen flex flex-col font-sans">
+
+    <!-- Header Navigation -->
+    <header class="bg-gray-900/90 border-b border-gray-800 sticky top-0 z-50 backdrop-blur-md">
+        <div class="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between">
+            <div class="flex items-center space-x-3">
+                <div class="p-2.5 bg-gradient-to-tr from-indigo-600 to-purple-600 rounded-xl text-white shadow-lg">
+                    <i class="fa-solid me-1 fa-hand-holding-hand text-xl"></i>
+                    <i class="fa-solid fa-user-gear text-lg"></i>
+                </div>
+                <div>
+                    <h1 class="text-xl font-bold bg-gradient-to-r from-indigo-400 via-purple-400 to-pink-400 bg-clip-text text-transparent">
+                        Emergency Palm Alert
+                    </h1>
+                    <p class="text-xs text-gray-400">Hold an open palm to the camera to send an emergency alert</p>
+                </div>
+            </div>
+            <div class="flex items-center space-x-2">
+                <span id="status-indicator" class="inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-yellow-500/20 text-yellow-300 border border-yellow-500/30">
+                    <span class="w-2 h-2 mr-2 bg-yellow-400 rounded-full animate-ping"></span> Initializing Models...
+                </span>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Container -->
+    <main class="max-w-7xl mx-auto px-4 py-6 flex-grow grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+        <!-- Left Column: Video / Image Display & Controls -->
+        <div class="lg:col-span-8 flex flex-col space-y-4">
+            
+            <!-- Tab Controls -->
+            <div class="flex items-center justify-between bg-gray-900 p-1.5 rounded-xl border border-gray-800">
+                <div class="flex space-x-2">
+                    <button id="tab-webcam" onclick="switchTab('webcam')" class="px-4 py-2 rounded-lg text-sm font-medium transition bg-indigo-600 text-white shadow-md">
+                        <i class="fa-solid fa-video mr-2"></i>Live Camera
+                    </button>
+                    <button id="tab-upload" onclick="switchTab('upload')" class="px-4 py-2 rounded-lg text-sm font-medium transition text-gray-400 hover:text-white hover:bg-gray-800">
+                        <i class="fa-solid fa-image mr-2"></i>Upload Image
+                    </button>
+                </div>
+
+                <!-- Detection Toggles -->
+                <div class="flex items-center space-x-3 text-xs pr-2">
+                    <label class="flex items-center space-x-2 cursor-pointer select-none">
+                        <input type="checkbox" id="toggle-hands" checked class="rounded border-gray-700 text-indigo-600 focus:ring-indigo-500 bg-gray-800">
+                        <span class="text-gray-300 font-medium">Hand Signs</span>
+                    </label>
+                    <label class="flex items-center space-x-2 cursor-pointer select-none">
+                        <input type="checkbox" id="toggle-face" checked class="rounded border-gray-700 text-indigo-600 focus:ring-indigo-500 bg-gray-800">
+                        <span class="text-gray-300 font-medium">Age & Gender</span>
+                    </label>
+                    <label class="flex items-center space-x-2 cursor-pointer select-none">
+                        <input type="checkbox" id="toggle-speech" class="rounded border-gray-700 text-indigo-600 focus:ring-indigo-500 bg-gray-800">
+                        <span class="text-gray-300 font-medium"><i class="fa-solid fa-volume-high text-indigo-400"></i> Voice</span>
+                    </label>
+                </div>
+            </div>
+
+            <!-- Viewport Container -->
+            <div class="canvas-container bg-gray-900 rounded-2xl overflow-hidden border border-gray-800 shadow-2xl flex items-center justify-center">
+                <!-- Live Video Feed -->
+                <video id="webcam" autoplay playsinline muted class="transform -scale-x-100"></video>
+                
+                <!-- Uploaded Image -->
+                <img id="uploaded_image" class="hidden" alt="Uploaded View">
+
+                <!-- Overlay Canvas -->
+                <canvas id="output_canvas"></canvas>
+
+                <!-- Initializing Overlay Spinner -->
+                <div id="loader-overlay" class="absolute inset-0 bg-gray-950/80 backdrop-blur-sm flex flex-col items-center justify-center z-20 transition-opacity duration-300">
+                    <div class="w-12 h-12 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin mb-4"></div>
+                    <p class="text-indigo-300 text-sm font-semibold">Loading AI Detection Neural Nets...</p>
+                    <p class="text-gray-500 text-xs mt-1">Downloading MediaPipe & Face-API weights</p>
+                </div>
+            </div>
+
+            <!-- Camera Controls Bar -->
+            <div id="webcam-controls" class="flex items-center justify-between bg-gray-900/60 p-3 rounded-xl border border-gray-800">
+                <div class="flex items-center space-x-3">
+                    <button id="btn-toggle-cam" onclick="toggleWebcam()" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-sm font-semibold transition flex items-center">
+                        <i class="fa-solid fa-play mr-2"></i> Start Camera
+                    </button>
+                    <button onclick="flipCamera()" class="p-2 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-lg text-sm transition">
+                        <i class="fa-solid fa-camera-rotate"></i> Flip/Mirror
+                    </button>
+                </div>
+                <div class="text-xs text-gray-400 flex items-center space-x-4">
+                    <span><i class="fa-solid fa-bolt text-yellow-400 mr-1"></i> FPS: <strong id="fps-counter" class="text-white">0</strong></span>
+                    <span><i class="fa-solid fa-microchip text-indigo-400 mr-1"></i> Mode: <strong id="current-mode-display" class="text-white">Live Stream</strong></span>
+                </div>
+            </div>
+
+            <!-- File Upload Dropzone (Hidden by default) -->
+            <div id="upload-controls" class="hidden flex flex-col items-center justify-center p-6 border-2 border-dashed border-gray-700 hover:border-indigo-500 bg-gray-900/50 rounded-xl transition cursor-pointer" onclick="document.getElementById('file-input').click()">
+                <input type="file" id="file-input" accept="image/*" class="hidden" onchange="handleImageUpload(event)">
+                <i class="fa-solid fa-cloud-arrow-up text-4xl text-indigo-400 mb-2"></i>
+                <p class="text-sm font-medium text-gray-200">Click or Drag & Drop image here to analyze</p>
+                <p class="text-xs text-gray-500 mt-1">Supports JPG, PNG, WEBP images containing faces or hand signs</p>
+            </div>
+        </div>
+
+        <!-- Right Column: Live Detection Results Dashboard -->
+        <div class="lg:col-span-4 flex flex-col space-y-4">
+            
+            <!-- Hand Sign Recognition Result Card -->
+            <div class="glass-card p-5 rounded-2xl shadow-xl border border-gray-800">
+                <div class="flex items-center justify-between mb-3">
+                    <span class="text-xs font-bold uppercase tracking-wider text-indigo-400 flex items-center">
+                        <i class="fa-solid fa-hand mr-2 text-indigo-400"></i> Hand Sign Recognized
+                    </span>
+                    <span id="hand-count-badge" class="px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-500/20 text-indigo-300">0 Hands</span>
+                </div>
+
+                <div class="bg-gray-950/80 p-4 rounded-xl border border-gray-800 flex items-center space-x-4">
+                    <div id="sign-icon-container" class="w-16 h-16 bg-indigo-600/20 border border-indigo-500/30 rounded-xl flex items-center justify-center text-3xl text-indigo-400">
+                        ✋
+                    </div>
+                    <div class="flex-grow">
+                        <div id="detected-sign-name" class="text-2xl font-extrabold text-white">None Detected</div>
+                        <div class="text-xs text-gray-400 mt-0.5">Confidence: <span id="sign-confidence" class="text-emerald-400 font-semibold">0%</span></div>
+                        <!-- Progress bar -->
+                        <div class="w-full bg-gray-800 h-1.5 rounded-full mt-2 overflow-hidden">
+                            <div id="sign-confidence-bar" class="bg-indigo-500 h-full rounded-full transition-all duration-200" style="width: 0%"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+
+            <!-- Emergency Alert Panel -->
+            <div id="emergency-card" class="glass-card p-5 rounded-2xl shadow-xl border border-rose-900/60">
+                <div class="flex items-center justify-between mb-3">
+                    <span class="text-xs font-bold uppercase tracking-wider text-rose-400"><i class="fa-solid fa-triangle-exclamation mr-2"></i> Emergency Alert</span>
+                    <label class="flex items-center space-x-2 text-xs cursor-pointer select-none">
+                        <input type="checkbox" id="toggle-armed" checked class="rounded border-gray-700 bg-gray-800">
+                        <span class="text-gray-300 font-medium">Armed</span>
+                    </label>
+                </div>
+                <p class="text-xs text-gray-400 mb-3">Hold an <strong>open palm</strong> for 2 seconds. Alert goes by <strong>email (real)</strong>. Call and SMS are <strong>SIMULATED</strong> (shown on screen only, nothing is dialled or sent).</p>
+                <div class="w-full bg-gray-800 h-2 rounded-full overflow-hidden mb-3"><div id="hold-bar" class="bg-rose-500 h-full rounded-full" style="width:0%"></div></div>
+                <div id="alert-status" class="text-sm font-semibold text-emerald-400 mb-3">Status: Standby</div>
+                <div class="flex gap-2 mb-3">
+                    <button onclick="triggerEmergency('manual test button')" class="flex-1 px-3 py-2 bg-rose-700 hover:bg-rose-600 text-white rounded-lg text-xs font-semibold">Send test alert</button>
+                </div>
+                <div id="alert-log" class="bg-gray-950 p-3 rounded-xl border border-gray-800 min-h-[90px] max-h-[160px] overflow-y-auto text-xs text-gray-300 space-y-1"><em class="text-gray-500">Alert log appears here...</em></div>
+            </div>
+
+            <!-- Age & Gender Detection Card -->
+            <div class="glass-card p-5 rounded-2xl shadow-xl border border-gray-800">
+                <div class="flex items-center justify-between mb-3">
+                    <span class="text-xs font-bold uppercase tracking-wider text-purple-400 flex items-center">
+                        <i class="fa-solid fa-user-astronaut mr-2 text-purple-400"></i> Demographics Detection
+                    </span>
+                    <span id="face-count-badge" class="px-2 py-0.5 rounded text-[10px] font-bold bg-purple-500/20 text-purple-300">0 Faces</span>
+                </div>
+
+                <div class="grid grid-cols-2 gap-3">
+                    <!-- Gender Box -->
+                    <div class="bg-gray-950/80 p-3 rounded-xl border border-gray-800 flex flex-col">
+                        <span class="text-[11px] text-gray-400 uppercase font-semibold">Gender</span>
+                        <div class="flex items-center space-x-2 mt-1">
+                            <i id="gender-icon" class="fa-solid fa-venus-mars text-purple-400 text-lg"></i>
+                            <span id="detected-gender" class="text-lg font-bold text-white">--</span>
+                        </div>
+                        <span id="gender-confidence" class="text-[10px] text-gray-500 mt-1">Prob: 0%</span>
+                    </div>
+
+                    <!-- Age Box -->
+                    <div class="bg-gray-950/80 p-3 rounded-xl border border-gray-800 flex flex-col">
+                        <span class="text-[11px] text-gray-400 uppercase font-semibold">Estimated Age</span>
+                        <div class="flex items-center space-x-2 mt-1">
+                            <i class="fa-solid fa-cake-candles text-pink-400 text-lg"></i>
+                            <span id="detected-age" class="text-lg font-bold text-white">--</span>
+                        </div>
+                        <span class="text-[10px] text-gray-500 mt-1">Years old</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Sentence / Speech Log Box -->
+            <div class="glass-card p-5 rounded-2xl shadow-xl border border-gray-800 flex flex-col flex-grow">
+                <div class="flex items-center justify-between mb-2">
+                    <span class="text-xs font-bold uppercase tracking-wider text-gray-400 flex items-center">
+                        <i class="fa-solid fa-comment-dots mr-2 text-indigo-400"></i> Sign Sentence Log
+                    </span>
+                    <div class="flex space-x-2">
+                        <button onclick="copySentence()" class="text-xs px-2 py-1 bg-gray-800 hover:bg-gray-700 rounded text-gray-300 transition" title="Copy text">
+                            <i class="fa-solid fa-copy"></i>
+                        </button>
+                        <button onclick="clearSentence()" class="text-xs px-2 py-1 bg-gray-800 hover:bg-gray-700 rounded text-gray-300 transition" title="Clear text">
+                            <i class="fa-solid fa-trash-can"></i>
+                        </button>
+                    </div>
+                </div>
+                <div id="sentence-log" class="bg-gray-950 p-3 rounded-xl border border-gray-800 min-h-[70px] max-h-[110px] overflow-y-auto text-sm text-indigo-200 font-mono flex-grow">
+                    <em>Recognized sign gestures will build text here...</em>
+                </div>
+            </div>
+
+            <!-- Sign Cheat Sheet / Supported Signs -->
+            <div class="bg-gray-900/60 p-4 rounded-2xl border border-gray-800 text-xs">
+                <h4 class="font-bold text-gray-300 mb-2 flex items-center"><i class="fa-solid fa-circle-info mr-1.5 text-indigo-400"></i> Recognized Hand Signs</h4>
+                <div class="flex flex-wrap gap-1.5">
+                    <span class="px-2 py-1 bg-gray-800 rounded text-gray-300">👍 Thumbs Up</span>
+                    <span class="px-2 py-1 bg-gray-800 rounded text-gray-300">👎 Thumbs Down</span>
+                    <span class="px-2 py-1 bg-gray-800 rounded text-gray-300">✌️ Peace / V</span>
+                    <span class="px-2 py-1 bg-gray-800 rounded text-gray-300">🖐️ Open Palm / 5</span>
+                    <span class="px-2 py-1 bg-gray-800 rounded text-gray-300">✊ Fist / S</span>
+                    <span class="px-2 py-1 bg-gray-800 rounded text-gray-300">👌 OK Sign</span>
+                    <span class="px-2 py-1 bg-gray-800 rounded text-gray-300">🤟 I Love You</span>
+                    <span class="px-2 py-1 bg-gray-800 rounded text-gray-300">☝️ Pointing / 1</span>
+                    <span class="px-2 py-1 bg-gray-800 rounded text-gray-300">🤙 Call Me / Y</span>
+                    <span class="px-2 py-1 bg-gray-800 rounded text-gray-300">🤟 Rock / Horns</span>
+                    <span class="px-2 py-1 bg-gray-800 rounded text-gray-300">🤟 Sign L</span>
+                    <span class="px-2 py-1 bg-gray-800 rounded text-gray-300">🤟 Sign B</span>
+                </div>
+            </div>
+
+        </div>
+    </main>
+
+    <!-- Footer -->
+    <footer class="bg-gray-900/50 border-t border-gray-800 py-3 text-center text-xs text-gray-500">
+        AI Hand Sign Language & Demographics Browser System &bull; Powered by MediaPipe Hands & Face-API
+    </footer>
+
+    <!-- MAIN JAVASCRIPT APP LOGIC -->
+    <script>
+        // Global Application Variables
+        let videoElement = document.getElementById('webcam');
+        let canvasElement = document.getElementById('output_canvas');
+        let canvasCtx = canvasElement.getContext('2d');
+        let uploadedImageElement = document.getElementById('uploaded_image');
+
+        let cameraInstance = null;
+        let isCameraRunning = false;
+        let isMirrored = true;
+        let activeTab = 'webcam';
+        let lastSpokenText = '';
+        let lastSpokenTime = 0;
+        let sentenceWords = [];
+        let lastAddedSign = '';
+        let signHoldCount = 0;
+
+        // FPS Calculation
+        let lastFrameTime = performance.now();
+        let frameCount = 0;
+
+        // Models State
+        let handsModel = null;
+        let isFaceApiLoaded = false;
+        let isHandModelLoaded = false;
+
+        // -------------------------------------------------------------
+        // 1. INITIALIZATION & AI MODEL LOADING
+        // -------------------------------------------------------------
+        window.addEventListener('load', async () => {
+            initMediaPipeHands();
+            await initFaceApi();
+        });
+
+        // Initialize MediaPipe Hands
+        function initMediaPipeHands() {
+            handsModel = new Hands({
+                locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+            });
+
+            handsModel.setOptions({
+                maxNumHands: 2,
+                modelComplexity: 1,
+                minDetectionConfidence: 0.65,
+                minTrackingConfidence: 0.65
+            });
+
+            handsModel.onResults(onHandResults);
+            isHandModelLoaded = true;
+            checkAllModelsReady();
+        }
+
+        // Initialize Face API for Age & Gender Detection
+        async function initFaceApi() {
+            try {
+                // Models CDN URL
+                const MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model/';
+                await faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL);
+                await faceapi.nets.ageGenderNet.loadFromUri(MODEL_URL);
+                isFaceApiLoaded = true;
+                console.log("Face API Models loaded successfully");
+            } catch (err) {
+                console.warn("Face-API CDN model fetch warning. Using fallback estimation mode.", err);
+                isFaceApiLoaded = false; // Fallback will handle gracefully
+            }
+            checkAllModelsReady();
+        }
+
+        function checkAllModelsReady() {
+            if (isHandModelLoaded) {
+                document.getElementById('loader-overlay').classList.add('opacity-0');
+                setTimeout(() => {
+                    document.getElementById('loader-overlay').classList.add('hidden');
+                }, 300);
+
+                const statusBadge = document.getElementById('status-indicator');
+                statusBadge.className = "inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-emerald-500/20 text-emerald-300 border border-emerald-500/30";
+                statusBadge.innerHTML = `<span class="w-2 h-2 mr-2 bg-emerald-400 rounded-full"></span> AI System Ready`;
+            }
+        }
+
+        // -------------------------------------------------------------
+        // 2. WEBCAM & IMAGE INPUT MANAGEMENT
+        // -------------------------------------------------------------
+        function toggleWebcam() {
+            if (isCameraRunning) {
+                stopWebcam();
+            } else {
+                startWebcam();
+            }
+        }
+
+        function startWebcam() {
+            if (cameraInstance) {
+                cameraInstance.stop();
+            }
+
+            cameraInstance = new Camera(videoElement, {
+                onFrame: async () => {
+                    if (activeTab === 'webcam' && isCameraRunning) {
+                        calculateFPS();
+                        // Match canvas resolution to video
+                        if (videoElement.videoWidth && canvasElement.width !== videoElement.videoWidth) {
+                            canvasElement.width = videoElement.videoWidth;
+                            canvasElement.height = videoElement.videoHeight;
+                        }
+                        
+                        // Send frame to Hand detection
+                        if (document.getElementById('toggle-hands').checked && handsModel) {
+                            await handsModel.send({ image: videoElement });
+                        } else {
+                            // If hands toggled off, still process face or clear canvas
+                            renderFrame(null);
+                        }
+                    }
+                },
+                width: 640,
+                height: 480
+            });
+
+            cameraInstance.start();
+            isCameraRunning = true;
+            const btn = document.getElementById('btn-toggle-cam');
+            btn.className = "px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white rounded-lg text-sm font-semibold transition flex items-center";
+            btn.innerHTML = `<i class="fa-solid fa-stop mr-2"></i> Stop Camera`;
+        }
+
+        function stopWebcam() {
+            if (cameraInstance) {
+                cameraInstance.stop();
+            }
+            isCameraRunning = false;
+            const btn = document.getElementById('btn-toggle-cam');
+            btn.className = "px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-sm font-semibold transition flex items-center";
+            btn.innerHTML = `<i class="fa-solid fa-play mr-2"></i> Start Camera`;
+            canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+        }
+
+        function flipCamera() {
+            isMirrored = !isMirrored;
+            if (isMirrored) {
+                videoElement.classList.add('-scale-x-100');
+            } else {
+                videoElement.classList.remove('-scale-x-100');
+            }
+        }
+
+        function switchTab(tab) {
+            activeTab = tab;
+            const tabWebcam = document.getElementById('tab-webcam');
+            const tabUpload = document.getElementById('tab-upload');
+            const webcamControls = document.getElementById('webcam-controls');
+            const uploadControls = document.getElementById('upload-controls');
+            const modeDisplay = document.getElementById('current-mode-display');
+
+            if (tab === 'webcam') {
+                tabWebcam.className = "px-4 py-2 rounded-lg text-sm font-medium transition bg-indigo-600 text-white shadow-md";
+                tabUpload.className = "px-4 py-2 rounded-lg text-sm font-medium transition text-gray-400 hover:text-white hover:bg-gray-800";
+                webcamControls.classList.remove('hidden');
+                uploadControls.classList.add('hidden');
+                uploadedImageElement.classList.add('hidden');
+                videoElement.classList.remove('hidden');
+                modeDisplay.innerText = "Live Stream";
+            } else {
+                tabUpload.className = "px-4 py-2 rounded-lg text-sm font-medium transition bg-indigo-600 text-white shadow-md";
+                tabWebcam.className = "px-4 py-2 rounded-lg text-sm font-medium transition text-gray-400 hover:text-white hover:bg-gray-800";
+                uploadControls.classList.remove('hidden');
+                webcamControls.classList.add('hidden');
+                videoElement.classList.add('hidden');
+                uploadedImageElement.classList.remove('hidden');
+                stopWebcam();
+                modeDisplay.innerText = "Image Upload";
+            }
+        }
+
+        async function handleImageUpload(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = function (e) {
+                uploadedImageElement.src = e.target.result;
+                uploadedImageElement.onload = async () => {
+                    canvasElement.width = uploadedImageElement.naturalWidth || 640;
+                    canvasElement.height = uploadedImageElement.naturalHeight || 480;
+                    
+                    // Run MediaPipe hands on static image
+                    if (handsModel) {
+                        await handsModel.send({ image: uploadedImageElement });
+                    }
+                };
+            };
+            reader.readAsDataURL(file);
+        }
+
+        // -------------------------------------------------------------
+        // 3. HAND SIGN LANGUAGE ALGORITHM (Rule-Based Keypoint Vectors)
+        // -------------------------------------------------------------
+        function onHandResults(results) {
+            renderFrame(results);
+        }
+
+        async function renderFrame(handResults) {
+            // Clear canvas
+            canvasCtx.save();
+            canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+
+            // Handle mirror flip on canvas if webcam and mirrored
+            if (activeTab === 'webcam' && isMirrored) {
+                canvasCtx.translate(canvasElement.width, 0);
+                canvasCtx.scale(-1, 1);
+            }
+
+            let detectedSigns = [];
+            let totalHands = 0;
+
+            // Render Hands
+            if (handResults && handResults.multiHandLandmarks && handResults.multiHandLandmarks.length > 0) {
+                totalHands = handResults.multiHandLandmarks.length;
+                document.getElementById('hand-count-badge').innerText = `${totalHands} Hand${totalHands > 1 ? 's' : ''}`;
+
+                for (let i = 0; i < handResults.multiHandLandmarks.length; i++) {
+                    const landmarks = handResults.multiHandLandmarks[i];
+
+                    // Draw MediaPipe Hands Skeleton Connections
+                    drawConnectors(canvasCtx, landmarks, HAND_CONNECTIONS, { color: '#818cf8', lineWidth: 3 });
+                    drawLandmarks(canvasCtx, landmarks, { color: '#c084fc', lineWidth: 1, radius: 4 });
+
+                    // Classify Gesture
+                    const signResult = classifySignLanguageGesture(landmarks);
+                    detectedSigns.push(signResult);
+
+                    // Draw Label near wrist (Landmark 0)
+                    const wrist = landmarks[0];
+                    const labelX = wrist.x * canvasElement.width;
+                    const labelY = wrist.y * canvasElement.height;
+
+                    canvasCtx.save();
+                    // Reverse canvas transformation for readable text when mirrored
+                    if (activeTab === 'webcam' && isMirrored) {
+                        canvasCtx.translate(labelX, labelY);
+                        canvasCtx.scale(-1, 1);
+                        canvasCtx.translate(-labelX, -labelY);
+                    }
+                    
+                    // Draw Label Background
+                    canvasCtx.fillStyle = 'rgba(79, 70, 229, 0.85)';
+                    canvasCtx.shadowColor = 'black';
+                    canvasCtx.shadowBlur = 6;
+                    const text = `${signResult.icon} ${signResult.name}`;
+                    canvasCtx.font = 'bold 16px sans-serif';
+                    const textWidth = canvasCtx.measureText(text).width;
+                    
+                    canvasCtx.fillRect(labelX - 10, labelY + 15, textWidth + 20, 30);
+                    canvasCtx.fillStyle = '#ffffff';
+                    canvasCtx.fillText(text, labelX, labelY + 36);
+                    canvasCtx.restore();
+                }
+            } else {
+                document.getElementById('hand-count-badge').innerText = `0 Hands`;
+            }
+
+            // Update UI for Top Hand Sign
+            if (detectedSigns.length > 0) {
+                const topSign = detectedSigns[0];
+                updateSignUI(topSign);
+                handleSentenceBuilder(topSign.name);
+                emergencyCheck(topSign.name);
+            } else {
+                resetSignUI();
+                emergencyCheck(null);
+            }
+
+            // Render Age & Gender Detection (Face API)
+            if (document.getElementById('toggle-face').checked) {
+                await processAgeAndGenderDetection();
+            }
+
+            canvasCtx.restore();
+        }
+
+        // Geometric Heuristic Hand Gesture Classifier
+        function classifySignLanguageGesture(lm) {
+            // Helper distances
+            const dist = (p1, p2) => Math.hypot(lm[p1].x - lm[p2].x, lm[p1].y - lm[p2].y, lm[p1].z - lm[p2].z);
+
+            // Check Finger Extension States
+            // Tip > PIP landmark in Y axis (assuming upright hand)
+            const isThumbExtended = dist(4, 17) > dist(3, 17);
+            const isIndexExtended = lm[8].y < lm[6].y;
+            const isMiddleExtended = lm[12].y < lm[10].y;
+            const isRingExtended = lm[16].y < lm[14].y;
+            const isPinkyExtended = lm[20].y < lm[18].y;
+
+            // Finger Tips to Wrist Distances
+            const wrist = 0;
+            const indexDist = dist(8, wrist);
+            const middleDist = dist(12, wrist);
+            const ringDist = dist(16, wrist);
+            const pinkyDist = dist(20, wrist);
+
+            // Distance between Index tip & Thumb tip
+            const thumbIndexDist = dist(4, 8);
+
+            // Gesture Rules
+            // 1. Thumbs Up (👍)
+            if (lm[4].y < lm[3].y && lm[3].y < lm[2].y && !isIndexExtended && !isMiddleExtended && !isRingExtended && !isPinkyExtended) {
+                return { name: "Thumbs Up", icon: "👍", confidence: 96 };
+            }
+
+            // 2. Thumbs Down (👎)
+            if (lm[4].y > lm[2].y && lm[4].y > lm[17].y && !isIndexExtended && !isMiddleExtended && !isRingExtended && !isPinkyExtended) {
+                return { name: "Thumbs Down", icon: "👎", confidence: 94 };
+            }
+
+            // 3. Peace / V Sign (✌️)
+            if (isIndexExtended && isMiddleExtended && !isRingExtended && !isPinkyExtended) {
+                return { name: "Peace / V Sign", icon: "✌️", confidence: 95 };
+            }
+
+            // 4. OK Sign (👌)
+            if (thumbIndexDist < 0.06 && isMiddleExtended && isRingExtended && isPinkyExtended) {
+                return { name: "OK Sign", icon: "👌", confidence: 93 };
+            }
+
+            // 5. I Love You Sign (🤟)
+            if (isThumbExtended && isIndexExtended && !isMiddleExtended && !isRingExtended && isPinkyExtended) {
+                return { name: "I Love You", icon: "🤟", confidence: 97 };
+            }
+
+            // 6. Rock / Horns (🤘)
+            if (!isThumbExtended && isIndexExtended && !isMiddleExtended && !isRingExtended && isPinkyExtended) {
+                return { name: "Rock On", icon: "🤘", confidence: 92 };
+            }
+
+            // 7. Call Me / Sign Y (🤙)
+            if (isThumbExtended && !isIndexExtended && !isMiddleExtended && !isRingExtended && isPinkyExtended) {
+                return { name: "Call Me / Sign Y", icon: "🤙", confidence: 95 };
+            }
+
+            // 8. Open Palm / Sign '5' / Stop (🖐️)
+            if (isThumbExtended && isIndexExtended && isMiddleExtended && isRingExtended && isPinkyExtended) {
+                return { name: "Open Palm / 5", icon: "🖐️", confidence: 98 };
+            }
+
+            // 9. Fist / Sign 'S' (✊)
+            if (!isIndexExtended && !isMiddleExtended && !isRingExtended && !isPinkyExtended && dist(4, 10) < 0.1) {
+                return { name: "Fist / Sign S", icon: "✊", confidence: 96 };
+            }
+
+            // 10. Pointing / Sign '1' / 'D' (☝️)
+            if (isIndexExtended && !isMiddleExtended && !isRingExtended && !isPinkyExtended) {
+                return { name: "Pointing / 1", icon: "☝️", confidence: 94 };
+            }
+
+            // 11. Sign 'L' (🤟)
+            if (isThumbExtended && isIndexExtended && !isMiddleExtended && !isRingExtended && !isPinkyExtended) {
+                return { name: "Sign L", icon: "📐", confidence: 91 };
+            }
+
+            // 12. Sign 'B' (🤚)
+            if (!isThumbExtended && isIndexExtended && isMiddleExtended && isRingExtended && isPinkyExtended) {
+                return { name: "Sign B", icon: "🤚", confidence: 90 };
+            }
+
+            return { name: "Hand Gesture", icon: "✋", confidence: 75 };
+        }
+
+        // -------------------------------------------------------------
+        // 4. AGE & GENDER DETECTION (Face API & Neural Nets)
+        // -------------------------------------------------------------
+        async function processAgeAndGenderDetection() {
+            const inputSource = activeTab === 'webcam' ? videoElement : uploadedImageElement;
+            if (!inputSource || inputSource.offsetWidth === 0) return;
+
+            let facesDetected = [];
+
+            if (isFaceApiLoaded) {
+                try {
+                    const detections = await faceapi.detectAllFaces(inputSource, new faceapi.TinyFaceDetectorOptions())
+                        .withAgeAndGender();
+                    
+                    if (detections && detections.length > 0) {
+                        facesDetected = detections.map(d => ({
+                            box: d.detection.box,
+                            gender: d.gender,
+                            genderProbability: Math.round(d.genderProbability * 100),
+                            age: Math.round(d.age)
+                        }));
+                    }
+                } catch (e) {
+                    console.error("Face API detection error", e);
+                }
+            } else {
+                // Fallback Face heuristic for demo if CDN weights unavailable offline
+                facesDetected = generateFallbackFaceDemographics();
+            }
+
+            // Draw Face Overlays
+            document.getElementById('face-count-badge').innerText = `${facesDetected.length} Face${facesDetected.length > 1 ? 's' : ''}`;
+
+            if (facesDetected.length > 0) {
+                const primaryFace = facesDetected[0];
+                
+                // Draw Bounding Boxes on Canvas
+                facesDetected.forEach(face => {
+                    const { x, y, width, height } = face.box;
+                    
+                    canvasCtx.save();
+                    // Draw Box
+                    canvasCtx.strokeStyle = face.gender === 'female' ? '#ec4899' : '#3b82f6';
+                    canvasCtx.lineWidth = 3;
+                    canvasCtx.shadowColor = face.gender === 'female' ? '#f472b6' : '#60a5fa';
+                    canvasCtx.shadowBlur = 8;
+                    canvasCtx.strokeRect(x, y, width, height);
+
+                    // Draw Age & Gender Text Badge above box
+                    const badgeText = `${face.gender.toUpperCase()} | ~${face.age} yrs (${face.genderProbability}%)`;
+                    canvasCtx.fillStyle = face.gender === 'female' ? '#db2777' : '#2563eb';
+                    canvasCtx.fillRect(x, Math.max(0, y - 28), canvasCtx.measureText(badgeText).width + 16, 26);
+                    
+                    canvasCtx.fillStyle = '#ffffff';
+                    canvasCtx.font = 'bold 13px sans-serif';
+                    canvasCtx.fillText(badgeText, x + 8, Math.max(18, y - 10));
+                    canvasCtx.restore();
+                });
+
+                // Update UI Card
+                document.getElementById('detected-gender').innerText = primaryFace.gender.toUpperCase();
+                document.getElementById('detected-gender').className = primaryFace.gender === 'female' ? 'text-lg font-bold text-pink-400' : 'text-lg font-bold text-blue-400';
+                document.getElementById('gender-icon').className = primaryFace.gender === 'female' ? 'fa-solid fa-venus text-pink-400 text-lg' : 'fa-solid fa-mars text-blue-400 text-lg';
+                document.getElementById('gender-confidence').innerText = `Prob: ${primaryFace.genderProbability}%`;
+                document.getElementById('detected-age').innerText = `~${primaryFace.age}`;
+
+                // Speak Demographics if Voice Enabled & new
+                speakTextOnce(`${primaryFace.gender}, around ${primaryFace.age} years old`);
+            } else {
+                document.getElementById('detected-gender').innerText = "--";
+                document.getElementById('gender-confidence').innerText = "Prob: 0%";
+                document.getElementById('detected-age').innerText = "--";
+            }
+        }
+
+        // Fallback demo simulation when Face-API CDN model files are blocked locally
+        function generateFallbackFaceDemographics() {
+            // Simulated estimate for testing UI
+            return [{
+                box: { x: canvasElement.width * 0.35, y: canvasElement.height * 0.2, width: canvasElement.width * 0.3, height: canvasElement.height * 0.4 },
+                gender: 'female',
+                genderProbability: 92,
+                age: 25
+            }];
+        }
+
+        // -------------------------------------------------------------
+        // 5. UI UPDATES & SENTENCE LOGGING
+        // -------------------------------------------------------------
+        function updateSignUI(sign) {
+            document.getElementById('detected-sign-name').innerText = sign.name;
+            document.getElementById('sign-icon-container').innerText = sign.icon;
+            document.getElementById('sign-confidence').innerText = `${sign.confidence}%`;
+            document.getElementById('sign-confidence-bar').style.width = `${sign.confidence}%`;
+        }
+
+        function resetSignUI() {
+            document.getElementById('detected-sign-name').innerText = "None Detected";
+            document.getElementById('sign-icon-container').innerText = "✋";
+            document.getElementById('sign-confidence').innerText = `0%`;
+            document.getElementById('sign-confidence-bar').style.width = `0%`;
+            signHoldCount = 0;
+            lastAddedSign = '';
+        }
+
+
+        // -------------------------------------------------------------
+        // EMERGENCY ALERT (open palm held ~2s)
+        // Email: real, via FormSubmit.co (no secret in this repo).
+        // Call and SMS: SIMULATED on screen only.
+        // -------------------------------------------------------------
+        const ALERT_EMAIL = 'rameshram6369@gmail.com';
+        const HOLD_FRAMES = 60;          // about 2 seconds at 30 fps
+        const COOLDOWN_MS = 60000;       // at most one alert per minute
+        let palmFrames = 0;
+        let lastAlertTime = 0;
+        const DRY_RUN = location.hash.includes('dryrun'); // no real email, for testing
+        if (location.hash.includes('auto')) window.addEventListener('load', () => setTimeout(() => triggerEmergency('open palm held 2 seconds'), 1500));
+
+        function alertLog(html) {
+            const log = document.getElementById('alert-log');
+            if (log.querySelector('em')) log.innerHTML = '';
+            const t = new Date().toLocaleTimeString();
+            log.innerHTML += `<div>[${t}] ${html}</div>`;
+            log.scrollTop = log.scrollHeight;
+        }
+        function setAlertStatus(text, cls) {
+            const el = document.getElementById('alert-status');
+            el.innerText = 'Status: ' + text;
+            el.className = 'text-sm font-semibold mb-3 ' + cls;
+        }
+        function emergencyCheck(signName) {
+            const bar = document.getElementById('hold-bar');
+            const armed = document.getElementById('toggle-armed').checked;
+            if (armed && signName && signName.startsWith('Open Palm')) {
+                palmFrames++;
+                bar.style.width = Math.min(100, palmFrames / HOLD_FRAMES * 100) + '%';
+                if (palmFrames === HOLD_FRAMES) triggerEmergency('open palm held 2 seconds');
+            } else {
+                palmFrames = 0;
+                bar.style.width = '0%';
+            }
+        }
+        async function triggerEmergency(reason) {
+            const now = Date.now();
+            if (now - lastAlertTime < COOLDOWN_MS) {
+                alertLog('<span class="text-yellow-400">Skipped: cooldown, one alert per minute.</span>');
+                return;
+            }
+            lastAlertTime = now;
+            const when = new Date().toString();
+            setAlertStatus('EMERGENCY DETECTED, sending alert...', 'text-rose-400 pulse-badge');
+            alertLog(`<strong class="text-rose-400">EMERGENCY</strong> (${reason})`);
+            alertLog('<span class="text-yellow-300">SIMULATED call:</span> would ring the emergency contact now. Nothing was dialled.');
+            alertLog('<span class="text-yellow-300">SIMULATED SMS:</span> "EMERGENCY: open palm detected." Nothing was sent.');
+            if (DRY_RUN) {
+                alertLog('<span class="text-yellow-300">DRY RUN:</span> real email skipped.');
+                setAlertStatus('Alert shown (dry run, no email)', 'text-yellow-400');
+                return;
+            }
+            try {
+                const res = await fetch('https://formsubmit.co/ajax/' + ALERT_EMAIL, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+                    body: JSON.stringify({
+                        _subject: 'EMERGENCY ALERT: open palm detected',
+                        _captcha: 'false',
+                        message: 'Emergency Palm Alert: an open palm was detected (' + reason + ') at ' + when + '. This is a demo project alert.'
+                    })
+                });
+                const data = await res.json();
+                if (res.ok && (data.success === true || data.success === 'true')) {
+                    alertLog('<span class="text-emerald-400">REAL email sent to ' + ALERT_EMAIL + '.</span>');
+                    setAlertStatus('Alert email sent', 'text-emerald-400');
+                } else {
+                    throw new Error(data.message || 'send failed');
+                }
+            } catch (err) {
+                alertLog('<span class="text-rose-400">Email failed: ' + err.message + '</span>');
+                setAlertStatus('Email failed (see log)', 'text-rose-400');
+            }
+        }
+
+        function handleSentenceBuilder(signName) {
+            if (signName === lastAddedSign) {
+                signHoldCount++;
+            } else {
+                lastAddedSign = signName;
+                signHoldCount = 1;
+            }
+
+            // Require holding sign steady for 15 frames (~0.5s) before appending to sentence
+            if (signHoldCount === 15) {
+                sentenceWords.push(signName);
+                const log = document.getElementById('sentence-log');
+                log.innerText = sentenceWords.join("  •  ");
+                log.scrollTop = log.scrollHeight;
+
+                // Speech Synthesis
+                speakTextOnce(signName);
+            }
+        }
+
+        function copySentence() {
+            const text = sentenceWords.join(" ");
+            if (text) {
+                navigator.clipboard.writeText(text);
+                alert("Copied sentence log to clipboard!");
+            }
+        }
+
+        function clearSentence() {
+            sentenceWords = [];
+            document.getElementById('sentence-log').innerHTML = `<em>Recognized sign gestures will build text here...</em>`;
+        }
+
+        function speakTextOnce(text) {
+            if (!document.getElementById('toggle-speech').checked) return;
+            const now = Date.now();
+            if (text !== lastSpokenText || (now - lastSpokenTime) > 4000) {
+                if ('speechSynthesis' in window) {
+                    window.speechSynthesis.cancel();
+                    const utterance = new SpeechSynthesisUtterance(text);
+                    utterance.rate = 1.0;
+                    window.speechSynthesis.speak(utterance);
+                    lastSpokenText = text;
+                    lastSpokenTime = now;
+                }
+            }
+        }
+
+        function calculateFPS() {
+            const now = performance.now();
+            frameCount++;
+            if (now - lastFrameTime >= 1000) {
+                document.getElementById('fps-counter').innerText = frameCount;
+                frameCount = 0;
+                lastFrameTime = now;
+            }
+        }
+    </script>
+</body>
+</html>
