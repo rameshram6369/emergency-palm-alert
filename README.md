@@ -8,7 +8,7 @@ Hold an **open palm** to your webcam for 2 seconds and the page sends an **alert
 
 ## Demo video
 
-<video src="https://github.com/rameshram6369/emergency-palm-alert/raw/main/demo.mp4" controls width="720"></video>
+https://github.com/user-attachments/assets/c14b6969-25bc-4b10-bbe8-8fbba106d67c
 
 Demo video, 53 seconds, with voiceover. Direct link: https://github.com/rameshram6369/emergency-palm-alert/blob/main/demo.mp4
 
